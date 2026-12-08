@@ -1,0 +1,100 @@
+# Bench configuration used to calibrate an LSM303D sensor board.
+# Runs the controller without the hamlib network server.
+esphome:
+  name: rotor-calibrate
+  friendly_name: rotor-calibrate
+  libraries:
+    - "Wire"
+
+esp32:
+  board: esp32dev
+  framework:
+    type: arduino
+
+# Enable logging
+logger:
+
+# Enable Home Assistant API
+api:
+  encryption:
+    key: !secret api_encryption_key
+
+ota:
+  - platform: esphome
+    password: !secret ota_password
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+
+  # Enable fallback hotspot (captive portal) in case wifi connection fails
+  ap:
+    ssid: "Rotor-Calibrate Fallback"
+    password: !secret ap_password
+
+captive_portal:
+
+external_components:
+  - source: github://amaroq74/esphome-rotator-controller@main
+    components: [rotator_controller]
+
+i2c:
+  id: bus_a
+  sda: GPIO21
+  scl: GPIO22
+  scan: true
+  frequency: 50khz
+
+output:
+
+  - platform: ledc
+    pin: 17
+    id: az_fwd
+
+  - platform: ledc
+    pin: 16
+    id: az_rev
+
+  - platform: ledc
+    pin: 19
+    id: el_fwd
+
+  - platform: ledc
+    pin: 18
+    id: el_rev
+
+rotator_controller:
+  address: 0
+  i2c_id: bus_a
+  lsm303d_address: 0x1D
+  id: rot_control
+  update_interval: 0.1s
+  report_count: 5
+  az_fwd_output: az_fwd
+  az_rev_output: az_rev
+  el_fwd_output: el_fwd
+  el_rev_output: el_rev
+  alpha: 0.1
+  error_min: 2.0
+  error_max: 45.0
+  error_gain: 0.01
+  min_speed: 0.6
+  wind_max: 800
+
+  # Starting values; replace with the values reported for your board.
+  cal_md: 13.10
+  cal_me: [183.888489, -64.748825, 1.429535]
+  cal_ms: [399.098145, 509.082214, 479.504211]
+  cal_ge: [-1620.485840, -51.563965, 2650.240723]
+  cal_gs: [11593.105469, 15201.621094, 15773.812500]
+
+sensor:
+
+  - platform: wifi_signal
+    name: "Rotor Control WiFi"
+    update_interval: 60s
+
+switch:
+
+  - platform: restart
+    name: "Restart"

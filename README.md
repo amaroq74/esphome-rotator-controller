@@ -1,0 +1,142 @@
+# ESPHome Rotator Controller
+
+ESPHome external components for an azimuth/elevation antenna rotator, with a
+hamlib-compatible network interface so tracking software such as Gpredict or
+`rotctl` can drive it.
+
+| Component | Purpose |
+|-----------|---------|
+| `rotator_controller` | Reads antenna pointing from an LSM303D accelerometer/magnetometer mounted on the boom and drives the azimuth and elevation motors through four PWM outputs. |
+| `hamlib_rotator_server` | TCP server speaking a subset of the hamlib `rotctld` protocol. Requires `rotator_controller`. |
+
+The sensor, calibration, filter and vector code (`lsm`, `cal`, `fil`, `vec`) is
+derived from the [SARCNet](http://www.sarcnet.org) rotator project by
+Julie VK3FOWL and Joe VK3YSP.
+
+## Installation
+
+```yaml
+external_components:
+  - source: github://amaroq74/esphome-rotator-controller@main
+    components: [rotator_controller, hamlib_rotator_server]
+```
+
+The controller uses the Arduino framework (`Wire` library) and has been run on
+an ESP32 (`esp32dev`).
+
+## rotator_controller
+
+```yaml
+i2c:
+  id: bus_a
+  sda: GPIO21
+  scl: GPIO22
+
+output:
+  - { platform: ledc, pin: 17, id: az_fwd }
+  - { platform: ledc, pin: 16, id: az_rev }
+  - { platform: ledc, pin: 19, id: el_fwd }
+  - { platform: ledc, pin: 18, id: el_rev }
+
+rotator_controller:
+  id: rot_control
+  i2c_id: bus_a
+  address: 0
+  lsm303d_address: 0x1D
+  update_interval: 0.1s
+  az_fwd_output: az_fwd
+  az_rev_output: az_rev
+  el_fwd_output: el_fwd
+  el_rev_output: el_rev
+  cal_me: [0, 0, 0]
+  cal_ms: [1, 1, 1]
+  cal_ge: [0, 0, 0]
+  cal_gs: [1, 1, 1]
+```
+
+### Configuration
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `az_fwd_output`, `az_rev_output` | required | Float outputs driving the azimuth motor in each direction. |
+| `el_fwd_output`, `el_rev_output` | required | Float outputs driving the elevation motor in each direction. |
+| `cal_me`, `cal_ms` | required | Magnetometer offset and scale, three values each. |
+| `cal_ge`, `cal_gs` | required | Accelerometer offset and scale, three values each. |
+| `cal_md` | `13.10` | Magnetic declination in degrees. |
+| `lsm303d_address` | `0x1E` | Sensor I2C address, `0x1D` or `0x1E`. |
+| `update_interval` | `1s` | Control loop period. |
+| `report_count` | `5` | Publish entity states every N control loops. |
+| `alpha` | `0.1` | Low-pass filter coefficient for the sensor readings. |
+| `error_min` | `2.0` | Pointing error in degrees below which the motor stops. |
+| `error_max` | `45.0` | Pointing error in degrees at which the motor runs at full speed. |
+| `error_gain` | `1/45` | Gain from pointing error to motor speed. |
+| `min_speed` | `0.25` | Minimum output level applied while moving. |
+| `wind_max` | `800` | Accumulated azimuth rotation in degrees that triggers an unwind. |
+
+### Entities
+
+Each entity can be renamed or configured with the option shown.
+
+| Option | Type | Default name |
+|--------|------|--------------|
+| `cur_az_sensor`, `cur_el_sensor` | sensor | Current AZ, Current EL |
+| `spd_az_sensor`, `spd_el_sensor` | sensor | Speed AZ, Speed EL |
+| `wind_az_sensor` | sensor | Wind AZ |
+| `reset_count_sensor`, `valid_count_sensor`, `error_count_sensor`, `calib_count_sensor` | sensor | Reset / Valid / Error / Calib Count |
+| `calib_string_sensor` | text sensor | Calib String |
+| `req_az_number` (-180 to 180), `req_el_number` (0 to 85) | number | Request AZ, Request EL |
+| `mode_select` | select | Antenna Mode |
+| `calib_switch` | switch | Calib Enable |
+
+### Modes
+
+| Mode | Behaviour |
+|------|-----------|
+| `Stopped` | Motors off. |
+| `Network` | Track the position commanded by the hamlib server. |
+| `Manual` | Track the Request AZ / Request EL numbers. |
+| `Park` | Unwind the azimuth, move to 45 degrees elevation, then stop. |
+| `Unwind` | Unwind the accumulated azimuth rotation. Entered automatically while tracking when `wind_max` is exceeded and the elevation is below 5 degrees. |
+| `Raise`, `Lower`, `RotateCW`, `RotateCCW` | Jog one axis. |
+| `ResetWind` | Reset the accumulated azimuth rotation to the current azimuth. |
+
+### Calibration
+
+Each sensor board needs its own `cal_*` values. Flash
+[`examples/rotor-calibrate.yaml`](examples/rotor-calibrate.yaml), turn on the
+**Calib Enable** switch, and move the sensor through all orientations. The
+**Calib String** text sensor reports the accumulated calibration values to copy
+into your configuration.
+
+## hamlib_rotator_server
+
+```yaml
+hamlib_rotator_server:
+  rotator_id: rot_control
+  server_port: 4533
+```
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `rotator_id` | required | ID of the `rotator_controller` to drive. |
+| `server_port` | `4533` | TCP port to listen on. |
+| `net_az_sensor`, `net_el_sensor` | Network AZ, Network EL | Sensors showing the last commanded position. |
+| `state_sensor` | Network State | Connectivity binary sensor, on while a client is commanding the rotator. |
+
+Supported commands: `P <az> <el>` (set position), `p` (get position), and
+`S`, `K`, `q` (stop, park, quit), each of which releases network control. One
+client is served at a time; a new connection replaces the previous one.
+Commanded azimuth is clamped to -180..180 and elevation to 0..85.
+
+Point Gpredict or `rotctl -m 2 -r <device-ip>:4533` at the device.
+
+## Examples
+
+- [`examples/rotor-control.yaml`](examples/rotor-control.yaml): complete controller with the network server.
+- [`examples/rotor-calibrate.yaml`](examples/rotor-calibrate.yaml): sensor calibration without the network server.
+- [`examples/secrets.yaml.example`](examples/secrets.yaml.example): the secrets the examples expect.
+
+## License
+
+GPL-3.0-or-later. See [LICENSE](LICENSE). The SARCNet-derived files retain
+their original copyright notices.
