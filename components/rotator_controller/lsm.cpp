@@ -33,6 +33,8 @@ Lsm::Lsm(float alpha, float calMd, Vec calMe, Vec calMs, Vec calGe, Vec calGs, e
    calibCount = 0;
    az = 0;
    el = 0;
+   mx = my = mz = gx = gy = gz = 0;
+   rmx = rmy = rmz = rgx = rgy = rgz = 0;
    calString[0] = 0;
    lastData = 0;
    lastWait = 0;
@@ -42,6 +44,21 @@ Lsm::Lsm(float alpha, float calMd, Vec calMe, Vec calMs, Vec calGe, Vec calGs, e
 
 float Lsm::getAZ() { return az; }
 float Lsm::getEL() { return el; }
+float Lsm::getMX() { return rmx; }
+float Lsm::getMY() { return rmy; }
+float Lsm::getMZ() { return rmz; }
+
+Vec Lsm::rawM() { return Vec((rmx - cal_me.i) / cal_ms.i, (rmy - cal_me.j) / cal_ms.j, (rmz - cal_me.k) / cal_ms.k); }
+Vec Lsm::rawG() { return Vec((rgx - cal_ge.i) / cal_gs.i, (rgy - cal_ge.j) / cal_gs.j, (rgz - cal_ge.k) / cal_gs.k); }
+
+float Lsm::getField() { return rawM().mod(); }
+
+float Lsm::getDip() {
+   // G points down
+   float d = rawM().unit().dot(rawG().unit());
+   return asin(constrain(d, -1.0f, 1.0f)) * rad2deg;
+}
+
 uint32_t Lsm::getResetCount() { return resetCount; }
 uint32_t Lsm::getValidCount() { return validCount; }
 uint32_t Lsm::getErrorCount() { return errorCount; }
@@ -92,6 +109,11 @@ void Lsm::readGM(bool filtEn) {
       ++errorCount;
       if ( (millis() - lastData) > VALID_TIMEOUT ) validCount = 0;
    }
+}
+
+void Lsm::reinit() {
+   validCount = 0;
+   lastWait = 0;
 }
 
 void Lsm::calReset() {
@@ -200,15 +222,13 @@ bool Lsm::readG(bool filtEn) {
       if ( _use303D ) { int16_t t = rx; rx = ry; ry = -t; }
 
       // Perform the axis transformation: GX = AY', GY = -AX', GZ = -AZ'
-      if ( filtEn ) {
-         gx = filGX.lpf(float(ry));
-         gy = filGY.lpf(-1.0 * float(rx));
-         gz = filGZ.lpf(-1.0 * float(rz));
-      } else {
-         gx = float(ry);
-         gy = -1.0 * float(rx);
-         gz = -1.0 * float(rz);
-      }
+      rgx = float(ry);
+      rgy = -1.0 * float(rx);
+      rgz = -1.0 * float(rz);
+
+      gx = filtEn ? filGX.lpf(rgx) : rgx;
+      gy = filtEn ? filGY.lpf(rgy) : rgy;
+      gz = filtEn ? filGZ.lpf(rgz) : rgz;
 
       ret = true;
    }
@@ -252,15 +272,13 @@ bool Lsm::readM(bool filtEn) {
       }
 
       // Perform the axis transformation: MX = -MY', MY = MX', MZ = MZ'
-      if ( filtEn ) {
-         mx = filMX.lpf(-1.0 * float(ry));
-         my = filMY.lpf(float(rx));
-         mz = filMZ.lpf(float(rz));
-      } else {
-         mx = -1.0 * float(ry);
-         my = float(rx);
-         mz = float(rz);
-      }
+      rmx = -1.0 * float(ry);
+      rmy = float(rx);
+      rmz = float(rz);
+
+      mx = filtEn ? filMX.lpf(rmx) : rmx;
+      my = filtEn ? filMY.lpf(rmy) : rmy;
+      mz = filtEn ? filMZ.lpf(rmz) : rmz;
 
       ret = true;
    }

@@ -1,9 +1,11 @@
 import esphome.codegen as cg
-from esphome.components import sensor, number, select, switch, output, text_sensor, i2c
+from esphome.components import binary_sensor, button, sensor, number, select, switch, output, text_sensor, i2c, ota
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_ID,
     CONF_NAME,
+    DEVICE_CLASS_PROBLEM,
+    ENTITY_CATEGORY_DIAGNOSTIC,
     STATE_CLASS_MEASUREMENT,
     STATE_CLASS_TOTAL_INCREASING,
 )
@@ -11,15 +13,17 @@ from esphome.const import (
 ANTENNA_MODES = [
     "Stopped", "Network", "Manual", "Unwind", "Park",
     "Raise", "Lower", "RotateCW", "RotateCCW", "ResetWind",
+    "Fault",
 ]
 
-AUTO_LOAD = ["number", "select", "switch", "text_sensor"]
+AUTO_LOAD = ["binary_sensor", "button", "number", "select", "switch", "text_sensor"]
 
 rotator_controller_ns = cg.esphome_ns.namespace("rotator_controller")
 RotatorController  = rotator_controller_ns.class_("RotatorController",  cg.PollingComponent, i2c.I2CDevice)
 RotatorReqNumber   = rotator_controller_ns.class_("RotatorReqNumber",   number.Number,  cg.Component)
 RotatorModeSelect  = rotator_controller_ns.class_("RotatorModeSelect",  select.Select,  cg.Component)
 RotatorCalibSwitch = rotator_controller_ns.class_("RotatorCalibSwitch", switch.Switch,  cg.Component)
+RotatorResetButton = rotator_controller_ns.class_("RotatorResetButton", button.Button,  cg.Component)
 
 CONF_CUR_AZ_SENSOR  = "cur_az_sensor"
 CONF_CUR_EL_SENSOR  = "cur_el_sensor"
@@ -43,6 +47,17 @@ CONF_REQ_EL_NUMBER = "req_el_number"
 CONF_MODE_SELECT   = "mode_select"
 CONF_CALIB_SWITCH  = "calib_switch"
 
+CONF_FAULT_SENSOR         = "fault_sensor"
+CONF_FAULT_REASON_SENSOR  = "fault_reason_sensor"
+CONF_WIND_VERIFIED_SENSOR = "wind_verified_sensor"
+CONF_RESET_FAULT_BUTTON   = "reset_fault_button"
+
+CONF_MAG_FIELD_SENSOR = "mag_field_sensor"
+CONF_MAG_DIP_SENSOR   = "mag_dip_sensor"
+CONF_MAG_X_SENSOR     = "mag_x_sensor"
+CONF_MAG_Y_SENSOR     = "mag_y_sensor"
+CONF_MAG_Z_SENSOR     = "mag_z_sensor"
+
 CONF_LSM303D_ADDRESS = "lsm303d_address"
 
 CONF_REPORT_COUNT = "report_count"
@@ -58,11 +73,22 @@ CONF_ERROR_MAX  = "error_max"
 CONF_ERROR_GAIN = "error_gain"
 CONF_MIN_SPEED  = "min_speed"
 CONF_WIND_MAX   = "wind_max"
+CONF_FIELD_MIN  = "field_min"
+CONF_FIELD_MAX  = "field_max"
 
 CAL_VEC_SCHEMA = cv.All(
     cv.ensure_list(cv.float_),
     cv.Length(min=3, max=3),
 )
+
+
+def mag_schema(decimals):
+    return sensor.sensor_schema(
+        accuracy_decimals=decimals,
+        state_class=STATE_CLASS_MEASUREMENT,
+        entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
+    )
+
 
 CONFIG_SCHEMA = cv.Schema(
     {
@@ -150,6 +176,42 @@ CONFIG_SCHEMA = cv.Schema(
             CONF_CALIB_SWITCH,
             default={ CONF_NAME: "Calib Enable" }
         ): switch.switch_schema(RotatorCalibSwitch),
+        cv.Optional(
+            CONF_FAULT_SENSOR,
+            default={ CONF_NAME: "Fault" }
+        ): binary_sensor.binary_sensor_schema(device_class=DEVICE_CLASS_PROBLEM),
+        cv.Optional(
+            CONF_FAULT_REASON_SENSOR,
+            default={ CONF_NAME: "Fault Reason" }
+        ): text_sensor.text_sensor_schema(),
+        cv.Optional(
+            CONF_WIND_VERIFIED_SENSOR,
+            default={ CONF_NAME: "Wind Verified" }
+        ): binary_sensor.binary_sensor_schema(),
+        cv.Optional(
+            CONF_RESET_FAULT_BUTTON,
+            default={ CONF_NAME: "Reset Fault" }
+        ): button.button_schema(RotatorResetButton),
+        cv.Optional(
+            CONF_MAG_FIELD_SENSOR,
+            default={ CONF_NAME: "Mag Field" }
+        ): mag_schema(2),
+        cv.Optional(
+            CONF_MAG_DIP_SENSOR,
+            default={ CONF_NAME: "Mag Dip" }
+        ): mag_schema(1),
+        cv.Optional(
+            CONF_MAG_X_SENSOR,
+            default={ CONF_NAME: "Mag X" }
+        ): mag_schema(0),
+        cv.Optional(
+            CONF_MAG_Y_SENSOR,
+            default={ CONF_NAME: "Mag Y" }
+        ): mag_schema(0),
+        cv.Optional(
+            CONF_MAG_Z_SENSOR,
+            default={ CONF_NAME: "Mag Z" }
+        ): mag_schema(0),
         cv.Required(CONF_AZ_FWD_OUTPUT): cv.use_id(output.FloatOutput),
         cv.Required(CONF_AZ_REV_OUTPUT): cv.use_id(output.FloatOutput),
         cv.Required(CONF_EL_FWD_OUTPUT): cv.use_id(output.FloatOutput),
@@ -166,12 +228,17 @@ CONFIG_SCHEMA = cv.Schema(
         cv.Optional(CONF_ERROR_GAIN, default=1/45.0):  cv.float_,
         cv.Optional(CONF_MIN_SPEED,  default=.25):     cv.float_,
         cv.Optional(CONF_WIND_MAX,   default=800.0):   cv.float_,
+        cv.Optional(CONF_FIELD_MIN,  default=0.6):     cv.float_,
+        cv.Optional(CONF_FIELD_MAX,  default=1.5):     cv.float_,
         cv.Optional(CONF_LSM303D_ADDRESS, default=0x1E): cv.one_of(0x1D, 0x1E, int=True),
     }
 ).extend(cv.polling_component_schema("1s")).extend(i2c.i2c_device_schema(None))
 
 
 async def to_code(config):
+    # Lets the controller stop the motors when an upload starts
+    ota.request_ota_state_listeners()
+
     var = cg.new_Pvariable(config[CONF_ID])
     await cg.register_component(var, config)
     await i2c.register_i2c_device(var, config)
@@ -205,6 +272,27 @@ async def to_code(config):
 
     calibStringSensor = await text_sensor.new_text_sensor(config[CONF_CALIB_STRING_SENSOR])
     cg.add(var.set_calibString_sensor(calibStringSensor))
+
+    fault = await binary_sensor.new_binary_sensor(config[CONF_FAULT_SENSOR])
+    cg.add(var.set_fault_sensor(fault))
+
+    fault_reason = await text_sensor.new_text_sensor(config[CONF_FAULT_REASON_SENSOR])
+    cg.add(var.set_fault_reason_sensor(fault_reason))
+
+    wind_verified = await binary_sensor.new_binary_sensor(config[CONF_WIND_VERIFIED_SENSOR])
+    cg.add(var.set_wind_verified_sensor(wind_verified))
+
+    reset_fault = await button.new_button(config[CONF_RESET_FAULT_BUTTON])
+    cg.add(reset_fault.set_parent(var))
+
+    for key, setter in (
+        (CONF_MAG_FIELD_SENSOR, var.set_mag_field_sensor),
+        (CONF_MAG_DIP_SENSOR,   var.set_mag_dip_sensor),
+        (CONF_MAG_X_SENSOR,     var.set_mag_x_sensor),
+        (CONF_MAG_Y_SENSOR,     var.set_mag_y_sensor),
+        (CONF_MAG_Z_SENSOR,     var.set_mag_z_sensor),
+    ):
+        cg.add(setter(await sensor.new_sensor(config[key])))
 
     azFwdOut = await cg.get_variable(config[CONF_AZ_FWD_OUTPUT])
     cg.add(var.set_az_fwd_output(azFwdOut))
@@ -254,4 +342,6 @@ async def to_code(config):
     cg.add(var.set_error_gain(config[CONF_ERROR_GAIN]))
     cg.add(var.set_min_speed(config[CONF_MIN_SPEED]))
     cg.add(var.set_wind_max(config[CONF_WIND_MAX]))
+    cg.add(var.set_field_min(config[CONF_FIELD_MIN]))
+    cg.add(var.set_field_max(config[CONF_FIELD_MAX]))
     cg.add(var.set_lsm303d_address(config[CONF_LSM303D_ADDRESS]))

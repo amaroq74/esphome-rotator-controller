@@ -9,6 +9,7 @@
 
 #define RET_SUCCESS "RPRT 0\n"
 #define RET_ERROR   "RPRT -1\n"
+#define RET_REJECTED "RPRT -9\n"
 
 namespace esphome {
 

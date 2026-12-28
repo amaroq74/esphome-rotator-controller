@@ -3,6 +3,9 @@
 #include "esphome/core/component.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/automation.h"
+#include "esphome/core/preferences.h"
+#include "esphome/components/binary_sensor/binary_sensor.h"
+#include "esphome/components/button/button.h"
 #include "esphome/components/sensor/sensor.h"
 #include "esphome/components/i2c/i2c.h"
 #include "esphome/components/text_sensor/text_sensor.h"
@@ -11,23 +14,15 @@
 #include "esphome/components/select/select.h"
 #include "esphome/components/switch/switch.h"
 
+#ifdef USE_OTA_STATE_LISTENER
+#include "esphome/components/ota/ota_backend.h"
+#endif
+
 #include "lsm.h"
+#include "rotator_core.h"
 
 namespace esphome {
 namespace rotator_controller {
-
-enum class RotatorState {
-   STOPPED,
-   NETWORK,
-   MANUAL,
-   PARK,
-   UNWIND,
-   RAISE,
-   LOWER,
-   ROTATE_CW,
-   ROTATE_CCW,
-   RESET_WIND,
-};
 
 // Forward declaration so sub-classes can reference the controller
 class RotatorController;
@@ -58,7 +53,19 @@ class RotatorCalibSwitch : public switch_::Switch, public Component {
       RotatorController *parent_{nullptr};
 };
 
-class RotatorController : public PollingComponent, public i2c::I2CDevice {
+class RotatorResetButton : public button::Button, public Component {
+   public:
+      void set_parent(RotatorController *parent) { this->parent_ = parent; }
+   protected:
+      void press_action() override;
+      RotatorController *parent_{nullptr};
+};
+
+class RotatorController : public PollingComponent, public i2c::I2CDevice
+#ifdef USE_OTA_STATE_LISTENER
+   , public ota::OTAGlobalStateListener
+#endif
+{
    public:
 
       void set_curAz_sensor(sensor::Sensor *curAz) { this->curAz_ = curAz; }
@@ -86,6 +93,15 @@ class RotatorController : public PollingComponent, public i2c::I2CDevice {
       void set_mode_select(RotatorModeSelect *sel) { this->mode_select_ = sel; }
       void set_calib_switch(RotatorCalibSwitch *sw) { this->calib_switch_ = sw; }
 
+      void set_fault_sensor(binary_sensor::BinarySensor *s) { this->faultSensor_ = s; }
+      void set_wind_verified_sensor(binary_sensor::BinarySensor *s) { this->windVerified_ = s; }
+      void set_fault_reason_sensor(text_sensor::TextSensor *s) { this->faultReason_ = s; }
+      void set_mag_field_sensor(sensor::Sensor *s) { this->magField_ = s; }
+      void set_mag_dip_sensor(sensor::Sensor *s) { this->magDip_ = s; }
+      void set_mag_x_sensor(sensor::Sensor *s) { this->magX_ = s; }
+      void set_mag_y_sensor(sensor::Sensor *s) { this->magY_ = s; }
+      void set_mag_z_sensor(sensor::Sensor *s) { this->magZ_ = s; }
+
       void set_report_count(float count) { this->reportCount_ = count; }
       void set_alpha(float alpha)   { this->alpha_  = alpha; }
       void set_cal_md(float cal_md) { this->cal_md_ = cal_md; }
@@ -95,29 +111,36 @@ class RotatorController : public PollingComponent, public i2c::I2CDevice {
       void set_cal_ge(float i, float j, float k) { this->cal_ge_ = Vec(i, j, k); }
       void set_cal_gs(float i, float j, float k) { this->cal_gs_ = Vec(i, j, k); }
 
-      void set_error_min(float errorMin) { this->errorMin_ = errorMin; }
-      void set_error_max(float errorMax) { this->errorMax_ = errorMax; }
-      void set_error_gain(float errorGain) { this->errorGain_ = errorGain; }
-      void set_min_speed(float minSpeed) { this->minSpeed_ = minSpeed; }
+      void set_error_min(float errorMin) { this->cfg_.errorMin = errorMin; }
+      void set_error_max(float errorMax) { this->cfg_.errorMax = errorMax; }
+      void set_error_gain(float errorGain) { this->cfg_.errorGain = errorGain; }
+      void set_min_speed(float minSpeed) { this->cfg_.minSpeed = minSpeed; }
 
-      void set_wind_max(float windMax) { this->windMax_ = windMax; }
+      void set_wind_max(float windMax) { this->cfg_.windMax = windMax; }
+      void set_field_min(float fieldMin) { this->cfg_.fieldMin = fieldMin; }
+      void set_field_max(float fieldMax) { this->cfg_.fieldMax = fieldMax; }
       void set_lsm303d_address(uint8_t addr) { this->lsm303d_address_ = addr; }
 
-      void set_reqAz(float reqAz) { this->reqAz_ = reqAz; }
-      void set_reqEl(float reqEl) { this->reqEl_ = reqEl; }
+      void set_reqAz(float reqAz) { if (this->core_) this->core_->set_req(reqAz, this->core_->req_el()); }
+      void set_reqEl(float reqEl) { if (this->core_) this->core_->set_req(this->core_->req_az(), reqEl); }
 
-      float get_reqEl() { return this->reqEl_; }
-      float get_reqAz() { return this->reqAz_; }
+      float get_reqEl() { return this->core_ ? this->core_->req_el() : 0.0f; }
+      float get_reqAz() { return this->core_ ? this->core_->req_az() : 0.0f; }
 
-      float get_curAz() { return this->lsm_ ? this->lsm_->getAZ() : 0.0f; }
-      float get_curEl() { return this->lsm_ ? this->lsm_->getEL() : 0.0f; }
+      // The last position that can be trusted
+      float get_curAz() { return this->core_ ? this->core_->guard().az() : 0.0f; }
+      float get_curEl() { return this->core_ ? this->core_->guard().el() : 0.0f; }
 
-      void set_netAz(float netAz) { this->netAz_ = netAz; }
-      void set_netEl(float netEl) { this->netEl_ = netEl; }
-      void set_net_state(bool netSt) { this->netState_ = netSt; }
+      // A network client commands a position. Returns false if it is refused:
+      // a fault is latched, or the wind count is not verified.
+      bool command_net(float az, float el);
+      void set_net_state(bool netSt) { if (this->core_) this->core_->set_net_state(netSt); }
 
-      void set_state(const std::string &st) { this->state_ = state_from_string(st); }
-      std::string get_state() { return state_to_string(this->state_); }
+      // Returns false if the mode is not allowed now.
+      bool set_state(const std::string &st);
+      std::string get_state() { return state_to_string(this->core_ ? this->core_->state() : RotatorState::STOPPED); }
+
+      void reset_fault();
 
       void set_calib_enable(bool calEn) { this->calibEnable_ = calEn; }
       bool get_calib_enable() { return this->calibEnable_; }
@@ -125,13 +148,20 @@ class RotatorController : public PollingComponent, public i2c::I2CDevice {
       void setup() override;
       void dump_config() override;
       void update() override;
+      void on_shutdown() override;
+#ifdef USE_OTA_STATE_LISTENER
+      void on_ota_global_state(ota::OTAState state, float progress, uint8_t error, ota::OTAComponent *component) override;
+#endif
 
       static RotatorState state_from_string(const std::string &s);
       static std::string state_to_string(RotatorState state);
 
    protected:
 
-      float compute_output(float req, float cur, output::FloatOutput *fwdOut, output::FloatOutput *revOut);
+      void drive(float spd, output::FloatOutput *fwdOut, output::FloatOutput *revOut);
+      void stop_and_save();
+      void save_if_needed(bool moving);
+      void save();
 
       sensor::Sensor *curAz_{nullptr};
       sensor::Sensor *curEl_{nullptr};
@@ -145,6 +175,15 @@ class RotatorController : public PollingComponent, public i2c::I2CDevice {
       sensor::Sensor *calibCount_{nullptr};
       text_sensor::TextSensor *calibString_{nullptr};
 
+      binary_sensor::BinarySensor *faultSensor_{nullptr};
+      binary_sensor::BinarySensor *windVerified_{nullptr};
+      text_sensor::TextSensor *faultReason_{nullptr};
+      sensor::Sensor *magField_{nullptr};
+      sensor::Sensor *magDip_{nullptr};
+      sensor::Sensor *magX_{nullptr};
+      sensor::Sensor *magY_{nullptr};
+      sensor::Sensor *magZ_{nullptr};
+
       RotatorReqNumber  *req_az_number_{nullptr};
       RotatorReqNumber  *req_el_number_{nullptr};
       RotatorModeSelect *mode_select_{nullptr};
@@ -155,32 +194,23 @@ class RotatorController : public PollingComponent, public i2c::I2CDevice {
       output::FloatOutput *elFwdOut_;
       output::FloatOutput *elRevOut_;
 
-      RotatorState state_;
+      RotatorConfig cfg_;
+      RotatorCore *core_{nullptr};
 
-      uint32_t updateCnt_;
+      ESPPreferenceObject pref_;
+      RotatorSaved saved_{};
+      uint32_t idleSince_{0};
+
+      uint32_t updateCnt_{0};
       uint32_t reportCount_;
+      uint32_t lastUpdate_{0};
 
-      float wind_;
-      float lastAz_;
       float alpha_;
       float cal_md_;
 
-      float errorMax_;
-      float errorMin_;
-      float errorGain_;
-      float minSpeed_;
+      bool calibEnable_{false};
 
-      float windMax_;
-
-      float netAz_;
-      float netEl_;
-      bool  netState_;
-      float reqAz_;
-      float reqEl_;
-
-      bool calibEnable_;
-
-      Lsm *lsm_;
+      Lsm *lsm_{nullptr};
       uint8_t lsm303d_address_{0x1E};
 
       Vec cal_me_;

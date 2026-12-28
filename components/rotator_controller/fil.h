@@ -16,6 +16,7 @@ class Fil {
       float lpf(float Value);
    private:
       float last;
+      bool first;
       float alpha;
 };
 

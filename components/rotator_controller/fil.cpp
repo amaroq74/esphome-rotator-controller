@@ -15,10 +15,16 @@ Fil::Fil(float Alpha) {
    //Constructor
    alpha = Alpha;
    last = 0;
+   first = true;
 }
 
 float Fil::lpf(float Value) {
    //Low pass filter - Decrease alpha to increase damping factor
+   //Start from the first value, not from zero
+   if (first) {
+      first = false;
+      last = Value;
+   }
    float result = (alpha * Value) + last * (1 - alpha);
    last = result;
    return result;

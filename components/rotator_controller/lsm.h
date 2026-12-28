@@ -64,9 +64,17 @@ class Lsm {
       void update();
       void calibrate();
       void calReset();
+      void reinit();      // Write the chip's settings again
 
       float getAZ();
       float getEL();
+
+      // From the latest unfiltered readings
+      float getMX();
+      float getMY();
+      float getMZ();
+      float getField();   // Calibrated field strength, about 1.0 when healthy
+      float getDip();     // Angle of the field below the horizon, in degrees
 
       uint32_t getResetCount();
       uint32_t getValidCount();
@@ -102,6 +110,12 @@ class Lsm {
 
       //Uncalibrated magnetometer and accelerometer values
       float mx, my, mz, gx, gy, gz;
+
+      //The same before the low pass filter
+      float rmx, rmy, rmz, rgx, rgy, rgz;
+
+      Vec rawM();
+      Vec rawG();
 
       bool reset();
 

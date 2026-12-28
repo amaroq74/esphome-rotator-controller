@@ -76,6 +76,7 @@ rotator_controller:
 | `error_gain` | `1/45` | Gain from pointing error to motor speed. |
 | `min_speed` | `0.25` | Minimum output level applied while moving. |
 | `wind_max` | `800` | Accumulated azimuth rotation in degrees that triggers an unwind. |
+| `field_min`, `field_max` | `0.6`, `1.5` | Calibrated magnetic field strength accepted as healthy. |
 
 ### Entities
 
@@ -90,6 +91,12 @@ Each entity can be renamed or configured with the option shown.
 | `calib_string_sensor` | text sensor | Calib String |
 | `req_az_number` (-180 to 180), `req_el_number` (0 to 85) | number | Request AZ, Request EL |
 | `mode_select` | select | Antenna Mode |
+| `fault_sensor` | binary sensor | Fault |
+| `fault_reason_sensor` | text sensor | Fault Reason |
+| `reset_fault_button` | button | Reset Fault |
+| `wind_verified_sensor` | binary sensor | Wind Verified |
+| `mag_field_sensor`, `mag_dip_sensor` | sensor | Mag Field, Mag Dip |
+| `mag_x_sensor`, `mag_y_sensor`, `mag_z_sensor` | sensor | Mag X, Mag Y, Mag Z (raw readings) |
 | `calib_switch` | switch | Calib Enable |
 
 ### Modes
@@ -102,7 +109,34 @@ Each entity can be renamed or configured with the option shown.
 | `Park` | Unwind the azimuth, move to 45 degrees elevation, then stop. |
 | `Unwind` | Unwind the accumulated azimuth rotation. Entered automatically while tracking when `wind_max` is exceeded and the elevation is below 5 degrees. |
 | `Raise`, `Lower`, `RotateCW`, `RotateCCW` | Jog one axis. |
-| `ResetWind` | Reset the accumulated azimuth rotation to the current azimuth. |
+| `ResetWind` | Reset the accumulated azimuth rotation to the current azimuth, and mark it verified. |
+| `Fault` | A protection tripped. Shown only; it cannot be selected. |
+
+### Protection
+
+There are no shaft encoders or limit switches, so the controller checks the
+sensor and the motors against each other and stops when they disagree.
+
+| Fault Reason | Trips when |
+|--------------|------------|
+| `Azimuth sensor` | The azimuth changes faster than 25 degrees per second, the magnetic field strength is out of range, or the sensor stops answering, for more than 5 seconds. The motors stop at once, and shorter dropouts resume by themselves. |
+| `Azimuth stall` | Less than 3 degrees of travel in 8 seconds at full drive, or 16 seconds at low drive. |
+| `Azimuth wrong way` | Travel falls 150 degrees behind what the motor should have done, or a stall ends more than 10 degrees the wrong way. |
+| `Elevation stall` | Less than 0.5 degrees of travel in 5 seconds at full drive, or 20 seconds at low drive. |
+| `Unwind limit` | An unwind or park takes too long, or increases the wind by more than 45 degrees. |
+
+A fault stops both motors and stays latched, through a restart too, until
+**Reset Fault** is pressed. The limits are in
+[`rotator_core.h`](components/rotator_controller/rotator_core.h).
+
+After an azimuth fault, on the first boot, and after calibration the wind count
+is not verified. `Network`, `Manual`, `Park` and `Unwind` are then refused. Check
+the cable, jog it straight with `RotateCW` or `RotateCCW`, then select
+`ResetWind`. Each jog stops after 70 seconds, about one turn, until then. If the
+azimuth reading is still bad nothing else limits it, so watch the cable.
+
+The motors also stop when a firmware upload starts. The wind count is saved to
+flash and survives a restart.
 
 ### Calibration
 
@@ -130,7 +164,8 @@ hamlib_rotator_server:
 Supported commands: `P <az> <el>` (set position), `p` (get position), and
 `S`, `K`, `q` (stop, park, quit), each of which releases network control. One
 client is served at a time; a new connection replaces the previous one.
-Commanded azimuth is clamped to -180..180 and elevation to 0..85.
+While a fault is latched or the wind count is not verified, `P` is refused with
+`RPRT -9`; `p` returns the last trusted position. Commanded azimuth is clamped to -180..180 and elevation to 0..85.
 
 Point Gpredict or `rotctl -m 2 -r <device-ip>:4533` at the device.
 
@@ -139,6 +174,12 @@ Point Gpredict or `rotctl -m 2 -r <device-ip>:4533` at the device.
 - [`examples/rotor-control.yaml`](examples/rotor-control.yaml): complete controller with the network server.
 - [`examples/rotor-calibrate.yaml`](examples/rotor-calibrate.yaml): sensor calibration without the network server.
 - [`examples/secrets.yaml.example`](examples/secrets.yaml.example): the secrets the examples expect.
+
+## Tests
+
+The control logic in `rotator_core` has no ESPHome dependency. `tests/run.sh`
+builds and tests it on a PC with `g++`, including a replay of two recorded cable
+wraps.
 
 ## License
 

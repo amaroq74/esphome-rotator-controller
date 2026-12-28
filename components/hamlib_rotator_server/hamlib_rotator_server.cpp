@@ -4,6 +4,8 @@
 #include "esphome/core/log.h"
 #include "esphome/core/helpers.h"
 
+#include <cmath>
+
 namespace esphome {
 namespace hamlib_rotator_server {
 
@@ -54,12 +56,11 @@ void HamlibRotatorServer::loop() {
       if ( (ret = this->client_->read(buffer, 198)) > 0 ) {
          buffer[ret] = 0;
 
-         ret = sscanf(buffer, "%s %s %s", val0, val1, val2);
+         ret = sscanf(buffer, "%19s %19s %19s", val0, val1, val2);
 
          // Position Set
-         if ( ret == 3 && strcmp(val0, "P") == 0 ) {
-            netAz = atof(val1);
-            netEl = atof(val2);
+         if ( ret == 3 && strcmp(val0, "P") == 0 &&
+              std::isfinite(netAz = atof(val1)) && std::isfinite(netEl = atof(val2)) ) {
 
             // Limit AZ Range
             if ( netAz >  180.0 ) netAz = 180.0;
@@ -71,13 +72,13 @@ void HamlibRotatorServer::loop() {
 
             this->netAz_->publish_state(netAz);
             this->netEl_->publish_state(netEl);
-            this->state_->publish_state(true);
 
-            this->rotator_->set_netAz(netAz);
-            this->rotator_->set_netEl(netEl);
-            this->rotator_->set_net_state(true);
+            // Refused while a fault is latched or the wind count is not verified
+            bool accepted = this->rotator_->command_net(netAz, netEl);
+            const char *reply = accepted ? RET_SUCCESS : RET_REJECTED;
 
-            this->client_->write(RET_SUCCESS, strlen(RET_SUCCESS));
+            this->state_->publish_state(accepted);
+            this->client_->write(reply, strlen(reply));
          }
 
          // Position Get
