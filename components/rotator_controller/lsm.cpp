@@ -77,11 +77,8 @@ bool Lsm::reset() {
    lastWait = 0;
 
    if ( _use303D ) {
-      writeReg(lsm303d_addr_, LSM303D_CTRL1, 0b01010111); //Acc output data rate = 50Hz all Acc axes enabled.
-      writeReg(lsm303d_addr_, LSM303D_CTRL2, 0b00000000); //Acc full scale = +/- 2g
-      writeReg(lsm303d_addr_, LSM303D_CTRL5, 0b01100100); //Mag output data rate = 6.25HzMag resolution = high;
-      writeReg(lsm303d_addr_, LSM303D_CTRL6, 0b00000000); //Mag full scale = +/- 2gauss
-      writeReg(lsm303d_addr_, LSM303D_CTRL7, 0b00000000); //Mag low power mode = Off. Mag sensor mode = Continuous-conversion
+      for (uint8_t reg : {LSM303D_CTRL1, LSM303D_CTRL2, LSM303D_CTRL5, LSM303D_CTRL6, LSM303D_CTRL7})
+         writeReg(lsm303d_addr_, reg, LSM303D_SETTINGS[reg - LSM303D_CTRL0]);
    }
    else {
       writeReg(LSM303DLHC_ADDRESS_A, LSM303DLHC_CTRL_REG1_A, 0b01000111); //Acc output data rate = 50Hz all Acc axes enabled.
@@ -114,6 +111,19 @@ void Lsm::readGM(bool filtEn) {
 void Lsm::reinit() {
    validCount = 0;
    lastWait = 0;
+}
+
+std::string Lsm::checkSettings() {
+   if ( !_use303D ) return "Not supported";
+   if ( resetCount == 0 ) return "Waiting";
+
+   uint8_t id, ctrl[8];
+
+   i2c->set_i2c_address(lsm303d_addr_);
+   if ( i2c->read_register(LSM303D_WHO_AM_I, &id, 1) != 0 ||
+        i2c->read_register(LSM303D_CTRL0 | 0x80, ctrl, 8) != 0 ) return "No answer";
+
+   return lsm303d_check(id, ctrl);
 }
 
 void Lsm::calReset() {

@@ -95,6 +95,7 @@ Each entity can be renamed or configured with the option shown.
 | `fault_reason_sensor` | text sensor | Fault Reason |
 | `reset_fault_button` | button | Reset Fault |
 | `wind_verified_sensor` | binary sensor | Wind Verified |
+| `sensor_check_sensor` | text sensor | Sensor Check (`OK`, or the LSM303D settings that no longer read back as written, in hex) |
 | `mag_field_sensor`, `mag_dip_sensor` | sensor | Mag Field, Mag Dip |
 | `mag_x_sensor`, `mag_y_sensor`, `mag_z_sensor` | sensor | Mag X, Mag Y, Mag Z (raw readings) |
 | `calib_switch` | switch | Calib Enable |

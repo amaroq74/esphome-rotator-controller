@@ -52,6 +52,8 @@ CONF_FAULT_REASON_SENSOR  = "fault_reason_sensor"
 CONF_WIND_VERIFIED_SENSOR = "wind_verified_sensor"
 CONF_RESET_FAULT_BUTTON   = "reset_fault_button"
 
+CONF_SENSOR_CHECK_SENSOR = "sensor_check_sensor"
+
 CONF_MAG_FIELD_SENSOR = "mag_field_sensor"
 CONF_MAG_DIP_SENSOR   = "mag_dip_sensor"
 CONF_MAG_X_SENSOR     = "mag_x_sensor"
@@ -193,6 +195,10 @@ CONFIG_SCHEMA = cv.Schema(
             default={ CONF_NAME: "Reset Fault" }
         ): button.button_schema(RotatorResetButton),
         cv.Optional(
+            CONF_SENSOR_CHECK_SENSOR,
+            default={ CONF_NAME: "Sensor Check" }
+        ): text_sensor.text_sensor_schema(entity_category=ENTITY_CATEGORY_DIAGNOSTIC),
+        cv.Optional(
             CONF_MAG_FIELD_SENSOR,
             default={ CONF_NAME: "Mag Field" }
         ): mag_schema(2),
@@ -284,6 +290,9 @@ async def to_code(config):
 
     reset_fault = await button.new_button(config[CONF_RESET_FAULT_BUTTON])
     cg.add(reset_fault.set_parent(var))
+
+    sensor_check = await text_sensor.new_text_sensor(config[CONF_SENSOR_CHECK_SENSOR])
+    cg.add(var.set_sensor_check_sensor(sensor_check))
 
     for key, setter in (
         (CONF_MAG_FIELD_SENSOR, var.set_mag_field_sensor),

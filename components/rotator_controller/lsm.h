@@ -26,6 +26,7 @@
 #include "cal.h"
 #include "fil.h"
 #include "vec.h"
+#include "lsm_check.h"
 #include "esphome/components/i2c/i2c.h"
 
 //LSM303D Registers
@@ -65,6 +66,9 @@ class Lsm {
       void calibrate();
       void calReset();
       void reinit();      // Write the chip's settings again
+
+      // Reads the chip's settings back: "OK", or what differs
+      std::string checkSettings();
 
       float getAZ();
       float getEL();

@@ -96,6 +96,7 @@ class RotatorController : public PollingComponent, public i2c::I2CDevice
       void set_fault_sensor(binary_sensor::BinarySensor *s) { this->faultSensor_ = s; }
       void set_wind_verified_sensor(binary_sensor::BinarySensor *s) { this->windVerified_ = s; }
       void set_fault_reason_sensor(text_sensor::TextSensor *s) { this->faultReason_ = s; }
+      void set_sensor_check_sensor(text_sensor::TextSensor *s) { this->sensorCheck_ = s; }
       void set_mag_field_sensor(sensor::Sensor *s) { this->magField_ = s; }
       void set_mag_dip_sensor(sensor::Sensor *s) { this->magDip_ = s; }
       void set_mag_x_sensor(sensor::Sensor *s) { this->magX_ = s; }
@@ -178,6 +179,7 @@ class RotatorController : public PollingComponent, public i2c::I2CDevice
       binary_sensor::BinarySensor *faultSensor_{nullptr};
       binary_sensor::BinarySensor *windVerified_{nullptr};
       text_sensor::TextSensor *faultReason_{nullptr};
+      text_sensor::TextSensor *sensorCheck_{nullptr};
       sensor::Sensor *magField_{nullptr};
       sensor::Sensor *magDip_{nullptr};
       sensor::Sensor *magX_{nullptr};

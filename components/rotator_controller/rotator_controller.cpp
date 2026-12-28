@@ -199,6 +199,7 @@ void RotatorController::update() {
        this->faultSensor_->publish_state(fault != RotatorFault::NONE);
        this->faultReason_->publish_state(fault_to_string(fault));
        this->windVerified_->publish_state(guard.wind_verified());
+       this->sensorCheck_->publish_state(this->lsm_->checkSettings());
        this->magField_->publish_state(this->lsm_->getField());
        this->magDip_->publish_state(this->lsm_->getDip());
        this->magX_->publish_state(this->lsm_->getMX());
@@ -226,6 +227,7 @@ void RotatorController::dump_config() {
    LOG_BINARY_SENSOR("   ", "Fault", this->faultSensor_);
    LOG_BINARY_SENSOR("   ", "Wind Verified", this->windVerified_);
    LOG_TEXT_SENSOR("   ", "Fault Reason", this->faultReason_);
+   LOG_TEXT_SENSOR("   ", "Sensor Check", this->sensorCheck_);
    LOG_SENSOR("   ", "Mag Field", this->magField_);
    ESP_LOGCONFIG(TAG, "   Field limits: %.2f to %.2f", this->cfg_.fieldMin, this->cfg_.fieldMax);
    LOG_I2C_DEVICE(this);
