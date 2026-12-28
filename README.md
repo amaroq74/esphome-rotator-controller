@@ -13,6 +13,10 @@ The sensor, calibration, filter and vector code (`lsm`, `cal`, `fil`, `vec`) is
 derived from the [SARCNet](http://www.sarcnet.org) rotator project by
 Julie VK3FOWL and Joe VK3YSP.
 
+These components run my [satellite tracker antenna rotator](https://n6amq.com/sat-tracker/).
+That page has the full build instructions. I drive it from Home Assistant with my
+[satellite tracking integration](https://n6amq.com/sat-software/).
+
 ## Installation
 
 ```yaml
