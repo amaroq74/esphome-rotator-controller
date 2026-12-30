@@ -76,6 +76,9 @@ struct RotatorConfig {
 
    // Longest jog while the wind count is not verified
    float unverifiedJogTime{70.0f};
+
+   // Identifies where the azimuth comes from: 0 is the magnetometer
+   uint16_t azKey{0};
 };
 
 struct RotatorSample {
@@ -98,7 +101,7 @@ struct RotatorSaved {
    float faultWind;
    uint8_t fault;
    uint8_t windVerified;
-   uint8_t pad[2];
+   uint16_t azKey;      // Was unused and always 0, so older saved data still loads
 };
 static constexpr uint32_t ROTATOR_SAVED_VERSION = 1;
 

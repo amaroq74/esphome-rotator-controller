@@ -76,7 +76,8 @@ rotator_controller:
 | `error_gain` | `1/45` | Gain from pointing error to motor speed. |
 | `min_speed` | `0.25` | Minimum output level applied while moving. |
 | `wind_max` | `800` | Accumulated azimuth rotation in degrees that triggers an unwind. |
-| `field_min`, `field_max` | `0.6`, `1.5` | Calibrated magnetic field strength accepted as healthy. |
+| `field_min`, `field_max` | `0.6`, `1.5` | Calibrated magnetic field strength accepted as healthy. Not used with `az_encoder`. |
+| `az_encoder` | none | Take the azimuth from an AS5600 encoder. See [Azimuth encoder](#azimuth-encoder). |
 
 ### Entities
 
@@ -100,6 +101,46 @@ Each entity can be renamed or configured with the option shown.
 | `mag_x_sensor`, `mag_y_sensor`, `mag_z_sensor` | sensor | Mag X, Mag Y, Mag Z (raw readings) |
 | `calib_switch` | switch | Calib Enable |
 
+### Azimuth encoder
+
+An AS5600 magnetic encoder on the azimuth shaft can replace the magnetometer.
+The azimuth and wind count then come from the encoder, and only the elevation
+from the LSM303D. Without `az_encoder` nothing changes.
+
+```yaml
+i2c:
+  - { id: bus_a, sda: GPIO21, scl: GPIO22 }
+  - { id: bus_enc, sda: GPIO25, scl: GPIO26 }
+
+rotator_controller:
+  # ...as above, with i2c_id: bus_a
+  az_encoder:
+    i2c_id: bus_enc
+    offset: 0.0
+    reversed: false
+```
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `i2c_id`, `address` | `0x36` | The encoder's I2C bus and address. |
+| `offset` | `0.0` | Degrees added to the encoder angle to give the true azimuth. |
+| `reversed` | `false` | Set if the encoder angle falls when the antenna turns clockwise. |
+| `angle_sensor` | Encoder Angle | The chip's own angle, 0 to 360, before `offset` and `reversed`. |
+| `gain_sensor` | Encoder Gain | The chip's gain. At 3.3 V it runs from 0 to 128, and near 64 is best. |
+| `status_sensor` | Encoder Status | `OK`, `No answer`, `No magnet`, `Magnet weak` or `Magnet strong`. |
+| `error_count_sensor` | Encoder Error Count | Failed readings since the start. |
+| `mag_az_sensor` | Mag AZ | The magnetometer's azimuth, for comparison only. |
+
+Tie the board's DIR pin to ground. To set it up, turn the antenna clockwise by
+hand and check that Encoder Angle rises, or set `reversed`. Then point the
+antenna at a known azimuth and set `offset` to that azimuth minus Encoder Angle
+(plus Encoder Angle if `reversed`).
+
+The encoder measures one turn, and the controller counts whole turns. It loses
+count if the antenna moves more than half a turn while the power is off, so
+check the cable after that. Changing to an encoder, or changing `offset` or
+`reversed`, leaves the wind count unverified until `ResetWind`.
+
 ### Modes
 
 | Mode | Behaviour |
@@ -115,12 +156,12 @@ Each entity can be renamed or configured with the option shown.
 
 ### Protection
 
-There are no shaft encoders or limit switches, so the controller checks the
+There are no limit switches, so the controller checks the
 sensor and the motors against each other and stops when they disagree.
 
 | Fault Reason | Trips when |
 |--------------|------------|
-| `Azimuth sensor` | The azimuth changes faster than 25 degrees per second, the magnetic field strength is out of range, or the sensor stops answering, for more than 5 seconds. The motors stop at once, and shorter dropouts resume by themselves. |
+| `Azimuth sensor` | The azimuth changes faster than 25 degrees per second, the magnetic field strength is out of range, or a sensor stops answering, for more than 5 seconds. With an encoder this means either sensor, or no magnet, and the field strength is ignored. The motors stop at once, and shorter dropouts resume by themselves. |
 | `Azimuth stall` | Less than 3 degrees of travel in 8 seconds at full drive, or 16 seconds at low drive. |
 | `Azimuth wrong way` | Travel falls 150 degrees behind what the motor should have done, or a stall ends more than 10 degrees the wrong way. |
 | `Elevation stall` | Less than 0.5 degrees of travel in 5 seconds at full drive, or 20 seconds at low drive. |
@@ -173,6 +214,7 @@ Point Gpredict or `rotctl -m 2 -r <device-ip>:4533` at the device.
 ## Examples
 
 - [`examples/rotor-control.yaml`](examples/rotor-control.yaml): complete controller with the network server.
+- [`examples/rotor-control-encoder.yaml`](examples/rotor-control-encoder.yaml): the same with an AS5600 azimuth encoder.
 - [`examples/rotor-calibrate.yaml`](examples/rotor-calibrate.yaml): sensor calibration without the network server.
 - [`examples/secrets.yaml.example`](examples/secrets.yaml.example): the secrets the examples expect.
 

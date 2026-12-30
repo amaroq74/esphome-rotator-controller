@@ -18,6 +18,7 @@
 #include "esphome/components/ota/ota_backend.h"
 #endif
 
+#include "az_encoder.h"
 #include "lsm.h"
 #include "rotator_core.h"
 
@@ -120,6 +121,8 @@ class RotatorController : public PollingComponent, public i2c::I2CDevice
       void set_wind_max(float windMax) { this->cfg_.windMax = windMax; }
       void set_field_min(float fieldMin) { this->cfg_.fieldMin = fieldMin; }
       void set_field_max(float fieldMax) { this->cfg_.fieldMax = fieldMax; }
+      // Optional. Without one the azimuth comes from the magnetometer.
+      void set_az_encoder(AzEncoder *encoder) { this->encoder_ = encoder; }
       void set_lsm303d_address(uint8_t addr) { this->lsm303d_address_ = addr; }
 
       void set_reqAz(float reqAz) { if (this->core_) this->core_->set_req(reqAz, this->core_->req_el()); }
@@ -212,6 +215,7 @@ class RotatorController : public PollingComponent, public i2c::I2CDevice
 
       bool calibEnable_{false};
 
+      AzEncoder *encoder_{nullptr};
       Lsm *lsm_{nullptr};
       uint8_t lsm303d_address_{0x1E};
 

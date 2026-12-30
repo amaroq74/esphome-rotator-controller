@@ -1,0 +1,136 @@
+esphome:
+  name: rotor-control
+  friendly_name: rotor-control
+  libraries:
+    - "Wire"
+
+esp32:
+  board: esp32dev
+  framework:
+    type: arduino
+
+web_server:
+  port: 80
+
+# Enable logging
+logger:
+
+# Enable Home Assistant API
+api:
+  encryption:
+    key: !secret api_encryption_key
+
+ota:
+  - platform: esphome
+    password: !secret ota_password
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+
+  # Enable fallback hotspot (captive portal) in case wifi connection fails
+  ap:
+    ssid: "Rotor-Control Fallback"
+    password: !secret ap_password
+
+captive_portal:
+
+external_components:
+  - source: github://amaroq74/esphome-rotator-controller@main
+    components: [rotator_controller, hamlib_rotator_server]
+
+i2c:
+  # Boom sensor (LSM303D)
+  - id: bus_a
+    sda: GPIO21
+    scl: GPIO22
+    scan: true
+    frequency: 50khz
+
+  # Azimuth encoder (AS5600)
+  - id: bus_enc
+    sda: GPIO25
+    scl: GPIO26
+    scan: true        # The log should list a device at 0x36
+    frequency: 100khz
+
+output:
+
+  - platform: ledc
+    pin: 17
+    id: az_fwd
+
+  - platform: ledc
+    pin: 16
+    id: az_rev
+
+  - platform: ledc
+    pin: 19
+    id: el_fwd
+
+  - platform: ledc
+    pin: 18
+    id: el_rev
+
+rotator_controller:
+  address: 0
+  i2c_id: bus_a
+  lsm303d_address: 0x1d
+  cur_az_sensor:
+    name: "Current AZ"
+
+  cur_el_sensor:
+    name: "Current EL"
+
+  req_az_number:
+    name: "Request AZ"
+    mode: slider
+
+  req_el_number:
+    name: "Request EL"
+    mode: slider
+
+  id: rot_control
+  update_interval: 0.1s
+  report_count: 10
+  az_fwd_output: az_fwd
+  az_rev_output: az_rev
+  el_fwd_output: el_fwd
+  el_rev_output: el_rev
+  alpha: 0.1
+  error_min: 3.0
+  error_max: 45.0
+  error_gain: 0.10
+  min_speed: 0.6
+  wind_max: 720
+
+  # AS5600 encoder on the azimuth shaft. Azimuth and the wind count come from
+  # it; elevation still comes from the LSM303D.
+  az_encoder:
+    i2c_id: bus_enc
+    offset: 0.0       # Add this to Encoder Angle to get the true azimuth
+    reversed: false   # Set true if Encoder Angle falls when turning clockwise
+
+  # Calibration values are specific to each LSM303D board.
+  # See rotor-calibrate.yaml for how to obtain them.
+  cal_md: 13.10
+  cal_me: [-958.430664, -923.036377, -744.644287]
+  cal_ms: [5384.700684, 5257.779297, 4831.296875]
+  cal_ge: [277.276855, 1142.198730, -1522.792969]
+  cal_gs: [14377.521484, 15176.863281, 14429.221680]
+
+hamlib_rotator_server:
+  id: rot_net
+  rotator_id: rot_control
+  server_port: 4533
+
+sensor:
+
+  - platform: wifi_signal
+    name: "Rotor Control WiFi"
+    update_interval: 60s
+
+switch:
+
+  - platform: restart
+    name: "Restart"

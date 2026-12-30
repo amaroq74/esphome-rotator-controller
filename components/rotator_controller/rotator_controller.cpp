@@ -70,6 +70,7 @@ void RotatorController::setup() {
                         this->cal_ge_, this->cal_gs_,
                         this, true, this->lsm303d_address_);
 
+   if (this->encoder_) this->cfg_.azKey = this->encoder_->key();
    this->core_ = new RotatorCore(this->cfg_);
 
    this->pref_ = global_preferences->make_preference<RotatorSaved>(fnv1_hash("rotator_controller"));
@@ -157,6 +158,8 @@ void RotatorController::update() {
 
    RotatorFault before = this->core_->guard().fault();
 
+   if ( this->encoder_ ) this->encoder_->read();
+
    if ( this->calibEnable_ ) {
       this->lsm_->calibrate();
       this->core_->suspend();
@@ -170,6 +173,13 @@ void RotatorController::update() {
       sample.az = this->lsm_->getAZ();
       sample.el = this->lsm_->getEL();
       sample.field = this->lsm_->getField();
+      if ( this->encoder_ ) {
+         // Only the elevation still comes from the boom sensor. Its magnetic
+         // field no longer matters, so report one that is always in range.
+         sample.valid = sample.valid && this->encoder_->valid();
+         sample.az = this->encoder_->azimuth();
+         sample.field = (this->cfg_.fieldMin + this->cfg_.fieldMax) / 2.0f;
+      }
       spd = this->core_->step(dt, sample);
    }
 
@@ -186,7 +196,11 @@ void RotatorController::update() {
    // Report status. Current AZ and EL are the sensor's own reading, trusted or not.
    if ( ++this->updateCnt_ >= this->reportCount_ || fault != before ) {
        this->updateCnt_ = 0;
-       this->curAz_->publish_state(this->lsm_->getAZ());
+       if (this->encoder_) {
+          this->curAz_->publish_state(this->encoder_->valid() ? this->encoder_->azimuth() : NAN);
+          this->encoder_->publish(this->lsm_->getAZ());
+       }
+       else this->curAz_->publish_state(this->lsm_->getAZ());
        this->curEl_->publish_state(this->lsm_->getEL());
        this->spdAz_->publish_state(spd.az);
        this->spdEl_->publish_state(spd.el);
@@ -231,6 +245,7 @@ void RotatorController::dump_config() {
    LOG_SENSOR("   ", "Mag Field", this->magField_);
    ESP_LOGCONFIG(TAG, "   Field limits: %.2f to %.2f", this->cfg_.fieldMin, this->cfg_.fieldMax);
    LOG_I2C_DEVICE(this);
+   if (this->encoder_) this->encoder_->dump_config(TAG);
 }
 
 }}

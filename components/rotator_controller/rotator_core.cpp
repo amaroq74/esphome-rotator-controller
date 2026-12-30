@@ -197,7 +197,8 @@ void RotatorGuard::restore(const RotatorSaved &saved) {
    if (saved.version != ROTATOR_SAVED_VERSION || !std::isfinite(saved.wind)) return;
    this->wind_ = saved.wind;
    this->az_ = wrap180(saved.wind);  // The wind is always the azimuth plus whole turns
-   this->windVerified_ = saved.windVerified != 0;
+   // A count kept with another azimuth source or offset can be wrong by up to half a turn
+   this->windVerified_ = saved.windVerified != 0 && saved.azKey == this->cfg_.azKey;
    this->fault_ = static_cast<RotatorFault>(saved.fault);
    this->faultAz_ = saved.faultAz;
    this->faultWind_ = saved.faultWind;
@@ -211,6 +212,7 @@ RotatorSaved RotatorGuard::snapshot() const {
    s.faultWind = this->faultWind_;
    s.fault = static_cast<uint8_t>(this->fault_);
    s.windVerified = this->windVerified_;
+   s.azKey = this->cfg_.azKey;
    return s;
 }
 

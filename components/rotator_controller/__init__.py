@@ -4,6 +4,7 @@ import esphome.config_validation as cv
 from esphome.const import (
     CONF_ID,
     CONF_NAME,
+    CONF_OFFSET,
     DEVICE_CLASS_PROBLEM,
     ENTITY_CATEGORY_DIAGNOSTIC,
     STATE_CLASS_MEASUREMENT,
@@ -20,6 +21,7 @@ AUTO_LOAD = ["binary_sensor", "button", "number", "select", "switch", "text_sens
 
 rotator_controller_ns = cg.esphome_ns.namespace("rotator_controller")
 RotatorController  = rotator_controller_ns.class_("RotatorController",  cg.PollingComponent, i2c.I2CDevice)
+AzEncoder          = rotator_controller_ns.class_("AzEncoder",          i2c.I2CDevice)
 RotatorReqNumber   = rotator_controller_ns.class_("RotatorReqNumber",   number.Number,  cg.Component)
 RotatorModeSelect  = rotator_controller_ns.class_("RotatorModeSelect",  select.Select,  cg.Component)
 RotatorCalibSwitch = rotator_controller_ns.class_("RotatorCalibSwitch", switch.Switch,  cg.Component)
@@ -62,6 +64,13 @@ CONF_MAG_Z_SENSOR     = "mag_z_sensor"
 
 CONF_LSM303D_ADDRESS = "lsm303d_address"
 
+CONF_AZ_ENCODER    = "az_encoder"
+CONF_REVERSED      = "reversed"
+CONF_ANGLE_SENSOR  = "angle_sensor"
+CONF_GAIN_SENSOR   = "gain_sensor"
+CONF_STATUS_SENSOR = "status_sensor"
+CONF_MAG_AZ_SENSOR = "mag_az_sensor"
+
 CONF_REPORT_COUNT = "report_count"
 CONF_ALPHA        = "alpha"
 CONF_CAL_MD       = "cal_md"
@@ -90,6 +99,40 @@ def mag_schema(decimals):
         state_class=STATE_CLASS_MEASUREMENT,
         entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
     )
+
+
+# An AS5600 on the azimuth shaft, used in place of the magnetometer
+AZ_ENCODER_SCHEMA = cv.Schema(
+    {
+        cv.GenerateID(): cv.declare_id(AzEncoder),
+        cv.Optional(CONF_OFFSET,   default=0.0):   cv.float_range(min=-360.0, max=360.0),
+        cv.Optional(CONF_REVERSED, default=False): cv.boolean,
+        cv.Optional(
+            CONF_ANGLE_SENSOR,
+            default={ CONF_NAME: "Encoder Angle" }
+        ): mag_schema(2),
+        cv.Optional(
+            CONF_GAIN_SENSOR,
+            default={ CONF_NAME: "Encoder Gain" }
+        ): mag_schema(0),
+        cv.Optional(
+            CONF_ERROR_COUNT_SENSOR,
+            default={ CONF_NAME: "Encoder Error Count" }
+        ): sensor.sensor_schema(
+            accuracy_decimals=0,
+            state_class=STATE_CLASS_TOTAL_INCREASING,
+            entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
+        ),
+        cv.Optional(
+            CONF_STATUS_SENSOR,
+            default={ CONF_NAME: "Encoder Status" }
+        ): text_sensor.text_sensor_schema(entity_category=ENTITY_CATEGORY_DIAGNOSTIC),
+        cv.Optional(
+            CONF_MAG_AZ_SENSOR,
+            default={ CONF_NAME: "Mag AZ" }
+        ): mag_schema(2),
+    }
+).extend(i2c.i2c_device_schema(0x36))
 
 
 CONFIG_SCHEMA = cv.Schema(
@@ -237,6 +280,7 @@ CONFIG_SCHEMA = cv.Schema(
         cv.Optional(CONF_FIELD_MIN,  default=0.6):     cv.float_,
         cv.Optional(CONF_FIELD_MAX,  default=1.5):     cv.float_,
         cv.Optional(CONF_LSM303D_ADDRESS, default=0x1E): cv.one_of(0x1D, 0x1E, int=True),
+        cv.Optional(CONF_AZ_ENCODER): AZ_ENCODER_SCHEMA,
     }
 ).extend(cv.polling_component_schema("1s")).extend(i2c.i2c_device_schema(None))
 
@@ -354,3 +398,18 @@ async def to_code(config):
     cg.add(var.set_field_min(config[CONF_FIELD_MIN]))
     cg.add(var.set_field_max(config[CONF_FIELD_MAX]))
     cg.add(var.set_lsm303d_address(config[CONF_LSM303D_ADDRESS]))
+
+    if enc_config := config.get(CONF_AZ_ENCODER):
+        enc = cg.new_Pvariable(enc_config[CONF_ID])
+        await i2c.register_i2c_device(enc, enc_config)
+        cg.add(enc.set_offset(enc_config[CONF_OFFSET]))
+        cg.add(enc.set_reversed(enc_config[CONF_REVERSED]))
+        for key, setter in (
+            (CONF_ANGLE_SENSOR,       enc.set_angle_sensor),
+            (CONF_GAIN_SENSOR,        enc.set_gain_sensor),
+            (CONF_ERROR_COUNT_SENSOR, enc.set_error_count_sensor),
+            (CONF_MAG_AZ_SENSOR,      enc.set_mag_az_sensor),
+        ):
+            cg.add(setter(await sensor.new_sensor(enc_config[key])))
+        cg.add(enc.set_status_sensor(await text_sensor.new_text_sensor(enc_config[CONF_STATUS_SENSOR])))
+        cg.add(var.set_az_encoder(enc))
