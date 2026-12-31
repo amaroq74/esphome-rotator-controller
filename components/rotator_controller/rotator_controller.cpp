@@ -120,6 +120,9 @@ void RotatorController::save() {
    this->saved_ = this->core_->guard().snapshot();
    this->pref_.save(&this->saved_);
    global_preferences->sync();
+   // The antenna can turn with the motors off, pushed by wind or by hand. Wait
+   // again before the next idle save, or every tick of that wears the flash.
+   this->idleSince_ = millis();
 }
 
 void RotatorController::save_if_needed(bool moving) {
